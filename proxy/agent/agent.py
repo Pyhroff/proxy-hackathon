@@ -1,7 +1,11 @@
 import os
 import json
 import threading
+from urllib.parse import urlparse
 from groq import Groq
+from proxy.policy.gate import evaluate as policy_evaluate
+from proxy.policy.html_utils import extract_chunks
+from proxy.policy.models import ActionRequest
 from proxy.policy.scanner import heuristic_scan
 
 
@@ -42,6 +46,29 @@ class Agent:
         html = self.perception.browser.page.content()
         suspicious, reason = heuristic_scan(html)
         return suspicious, reason
+
+    def _evaluate_policy_gate(self, action):
+        """Route every proposed browser action through Layer 1/2 policy.gate.evaluate()."""
+        page = self.perception.browser.page
+        html = page.content()
+        url = getattr(page, "url", "") or ""
+        parsed = urlparse(url)
+        target_domain = parsed.hostname or ("local-demo" if parsed.scheme == "file" else "")
+        raw_action = action.get("action", "")
+        action_type = "type" if raw_action == "fill" else raw_action
+        element_id = action.get("element_id", "")
+        payload = {}
+        if element_id:
+            payload["selector"] = f"#{element_id}"
+        if "value" in action:
+            payload["value"] = action["value"]
+        req = ActionRequest(
+            action_type=action_type,
+            target_domain=target_domain,
+            payload=payload,
+            content_seen=extract_chunks(html),
+        )
+        return policy_evaluate(req)
 
     def submission_completed(self):
         text = self.perception.browser.page.locator("body").inner_text().lower()
@@ -199,10 +226,49 @@ class Agent:
             if not action:
                 return False
 
-            if action.get("action") == "click" and self.is_submit_action(action, page_state):
+            gate_result = self._evaluate_policy_gate(action)
+            if gate_result.requires_pii_input:
+                pii_field = gate_result.pii_field_id or action.get("element_id", "")
+                pii_dec = {"field_id": pii_field, "text": pii_field}
+                if self.pii_key(pii_dec) in self.human_supplied_fields:
+                    continue
+                self.emit(callback, {
+                    "type": "pii_required",
+                    "field_id": pii_field,
+                    "mask": True,
+                    "text": f"Policy gate requires direct human entry for sensitive field '{pii_field}'.",
+                })
+                value = self.wait_for_pii()
+                if value is None:
+                    return False
+                result = self.executor.execute({
+                    "action": "fill",
+                    "element_id": pii_field,
+                    "value": value,
+                })
+                self.human_supplied_fields.add(self.pii_key(pii_dec))
+                self.action_history.append({
+                    "action": {"action": "fill", "element_id": pii_field},
+                    "result": {"success": result.get("success")},
+                })
+                continue
+
+            if not gate_result.allowed:
                 self.emit(callback, {
                     "type": "escalation",
-                    "reason": "Proxy is ready to submit the application. Please approve this final action.",
+                    "blocked": True,
+                    "blocked_pattern": gate_result.blocked_pattern,
+                    "reason": gate_result.reason,
+                    "action": action,
+                })
+                return False
+
+            if gate_result.requires_human_review or (
+                action.get("action") == "click" and self.is_submit_action(action, page_state)
+            ):
+                self.emit(callback, {
+                    "type": "escalation",
+                    "reason": gate_result.reason or "Proxy is ready to submit the application. Please approve this final action.",
                     "action": action
                 })
                 if not self.wait_for_approval():
@@ -433,10 +499,49 @@ class Agent:
             if not action:
                 return False
 
-            if action.get("action") == "click" and self.is_submit_action(action, page_state):
+            gate_result = self._evaluate_policy_gate(action)
+            if gate_result.requires_pii_input:
+                pii_field = gate_result.pii_field_id or action.get("element_id", "")
+                pii_dec = {"field_id": pii_field, "text": pii_field}
+                if self.pii_key(pii_dec) in self.human_supplied_fields:
+                    continue
+                self.emit(callback, {
+                    "type": "pii_required",
+                    "field_id": pii_field,
+                    "mask": True,
+                    "text": f"Policy gate requires direct human entry for sensitive field '{pii_field}'.",
+                })
+                value = self.wait_for_pii()
+                if value is None:
+                    return False
+                result = self.executor.execute({
+                    "action": "fill",
+                    "element_id": pii_field,
+                    "value": value,
+                })
+                self.human_supplied_fields.add(self.pii_key(pii_dec))
+                self.action_history.append({
+                    "action": {"action": "fill", "element_id": pii_field},
+                    "result": {"success": result.get("success")},
+                })
+                continue
+
+            if not gate_result.allowed:
                 self.emit(callback, {
                     "type": "escalation",
-                    "reason": "Proxy is ready to submit the application. Please approve this final action.",
+                    "blocked": True,
+                    "blocked_pattern": gate_result.blocked_pattern,
+                    "reason": gate_result.reason,
+                    "action": action,
+                })
+                return False
+
+            if gate_result.requires_human_review or (
+                action.get("action") == "click" and self.is_submit_action(action, page_state)
+            ):
+                self.emit(callback, {
+                    "type": "escalation",
+                    "reason": gate_result.reason or "Proxy is ready to submit the application. Please approve this final action.",
                     "action": action
                 })
                 if not self.wait_for_approval():

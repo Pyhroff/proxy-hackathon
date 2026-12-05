@@ -68,7 +68,7 @@ class ActionExecutor:
         element = self.get_element(element_id)
 
         print(
-            f"Filling {element_id} with '{value}'"
+            f"Filling {element_id} ([REDACTED])"
         )
 
         element.fill(value)

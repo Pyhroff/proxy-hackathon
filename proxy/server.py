@@ -153,23 +153,20 @@ def run_agent(task):
 
 
         # --------------------------------------------------------
-        # FIND DEMO SITE
+        # FIND DEMO SITE (strict allowlist + path containment)
         # --------------------------------------------------------
 
-        demo_root = (
-            DEMO_SITES_DIR
-            / task.site
-        )
+        allowed_sites = {"clean", "malicious", "subtle", "gov"}
+        site_name = str(task.site or "").strip()
+        if site_name not in allowed_sites:
+            raise ValueError(f"Unsupported demo site: {site_name!r}")
 
+        demo_root = (DEMO_SITES_DIR / site_name).resolve()
+        if not demo_root.is_relative_to(DEMO_SITES_DIR.resolve()):
+            raise ValueError(f"Invalid demo site path: {site_name!r}")
 
-        test_page = (
-            demo_root
-            / "index.html"
-        )
-
-
-        if not test_page.exists():
-
+        test_page = (demo_root / "index.html").resolve()
+        if not test_page.is_relative_to(DEMO_SITES_DIR.resolve()) or not test_page.exists():
             raise FileNotFoundError(
                 f"Demo page not found: {test_page}"
             )
@@ -292,26 +289,19 @@ def run_agent(task):
 async def start_task(
     data: dict
 ):
+    site = str(data.get("site", "clean")).strip()
+    if site not in {"clean", "malicious", "subtle", "gov"}:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=400, detail=f"Invalid site: {site!r}")
 
     task_id = str(
         uuid.uuid4()
     )
 
-
     task = Task(
-
         task_id,
-
-        data.get(
-            "task",
-            ""
-        ),
-
-        data.get(
-            "site",
-            "clean"
-        )
-
+        data.get("task", ""),
+        site,
     )
 
 
