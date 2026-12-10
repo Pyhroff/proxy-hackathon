@@ -46,6 +46,11 @@ class ActionExecutor:
             }
 
         except Exception as e:
+            # Browser errors may echo a typed value in the exception/call log.
+            # Never print or return a raw exception for a fill operation.
+            if action.get("action") == "fill":
+                print("\nFILL FAILED: [REDACTED]")
+                return {"success": False, "error": "Fill failed."}
 
             print(f"\nACTION FAILED: {e}")
 

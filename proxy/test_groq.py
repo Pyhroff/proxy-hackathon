@@ -2,21 +2,26 @@ import os
 from groq import Groq
 
 
-api_key = os.getenv("GROQ_API_KEY")
+def main():
+    """Explicit manual provider smoke test; pytest import does not make API calls."""
+    api_key = os.getenv("GROQ_API_KEY")
 
-if not api_key:
-    raise RuntimeError("GROQ_API_KEY not found")
+    if not api_key:
+        raise RuntimeError("GROQ_API_KEY not found")
 
-client = Groq(api_key=api_key)
+    client = Groq(api_key=api_key)
 
-response = client.chat.completions.create(
-    model="openai/gpt-oss-120b",
-    messages=[
-        {
-            "role": "user",
-            "content": "Say hello in one sentence."
-        }
-    ]
-)
+    response = client.chat.completions.create(
+        model="openai/gpt-oss-120b",
+        messages=[
+            {
+                "role": "user",
+                "content": "Say hello in one sentence."
+            }
+        ]
+    )
 
-print(response.choices[0].message.content)
+    print(response.choices[0].message.content)
+
+if __name__ == "__main__":
+    main()

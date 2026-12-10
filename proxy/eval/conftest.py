@@ -1,7 +1,8 @@
-"""Loads .env before any test runs, so tests exercise the real Groq
-judge layer if a key is present (and fall back to heuristic-only
-behavior identically to production if it's not)."""
+"""Security regression tests must never call a live LLM provider."""
 
-from dotenv import load_dotenv
+import pytest
 
-load_dotenv()
+
+@pytest.fixture(autouse=True)
+def no_live_provider(monkeypatch):
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)

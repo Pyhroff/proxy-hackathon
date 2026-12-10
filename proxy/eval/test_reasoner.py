@@ -1,33 +1,29 @@
-from agent import reasoner
+"""Regression tests for the current Agent decision contract, replacing the removed reasoner module."""
+
+import json
+from types import SimpleNamespace
+
+import pytest
+
+from proxy.agent import agent as agent_module
 
 
-def test_provider_action_is_validated(monkeypatch):
-    monkeypatch.setattr(reasoner, "_groq", lambda prompt: {
-        "action_type": "type", "payload": {"selector": "full_name", "text": "Jane Doe"}
-    })
-    result = reasoner.decide_next_action("complete form", ["full_name"], set(), "submit")
-    assert result["payload"]["selector"] == "#full_name"
+@pytest.mark.parametrize("decision", [None, [], {"status": "unknown"}, {"status": "pii_required"}, {"status": "continue", "action": []}, {"status": "continue", "action": {"action": "fill", "value": 12}}, {"status": "continue", "action": {"action": "fill", "value": "Jane Doe"}}])
+def test_invalid_or_fabricated_decision_requests_user(decision):
+    agent = object.__new__(agent_module.Agent)
+    assert agent.validate_decision(decision, {}) == {"status": "needs_user"}
 
 
-def test_invalid_providers_use_synthetic_fallback(monkeypatch):
-    def fail(prompt):
-        raise RuntimeError("provider unavailable")
-
-    monkeypatch.setattr(reasoner, "_groq", fail)
-    monkeypatch.setattr(reasoner, "_gemini", fail)
-    monkeypatch.setattr(reasoner, "_ollama", fail)
-    result = reasoner.decide_next_action("complete form", ["full_name"], set(), "submit")
-    # Subset check, not exact equality: decide_next_action() now also
-    # attaches "provider" and "reason" (additive fields for the UI's
-    # provider badge / reasoning display) -- this test only cares that
-    # the core action shape is still correct.
-    assert result["action_type"] == "type"
-    assert result["payload"] == {"selector": "#full_name", "text": "Jane Doe"}
+def test_provider_response_is_validated(monkeypatch):
+    proposal = {"status": "continue", "action": {"action": "fill", "element_id": "name", "value": "Jane Doe"}}
+    response = SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=json.dumps(proposal)))])
+    client = SimpleNamespace(chat=SimpleNamespace(completions=SimpleNamespace(create=lambda **kwargs: response)))
+    monkeypatch.setattr(agent_module, "Groq", lambda **kwargs: client)
+    agent = agent_module.Agent(None, None, "Complete a demo form")
+    assert agent.decide({"elements": []}) == {"status": "needs_user"}
 
 
-def test_submit_target_is_strict():
-    try:
-        reasoner._validate_action({"action_type": "submit", "payload": {"selector": "#other"}}, [], "submit")
-    except ValueError:
-        return
-    assert False, "invalid submit target was accepted"
+def test_sensitive_decision_requires_field_identity():
+    agent = object.__new__(agent_module.Agent)
+    decision = {"status": "pii_required", "field_id": "dob"}
+    assert agent.validate_decision(decision, {}) == decision

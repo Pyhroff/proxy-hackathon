@@ -42,6 +42,32 @@ class Agent:
             return "dob"
         return decision.get("field_id")
 
+    def _fill_human_pii(self, decision, value, callback):
+        """Record only success and field identity, never user input or browser errors."""
+        field_id = decision["field_id"]
+        try:
+            result = self.executor.execute({
+                "action": "fill", "element_id": field_id, "value": value,
+            })
+            success = result.get("success") is True
+        except Exception:
+            success = False
+        self.action_history.append({
+            "action": {"action": "fill", "element_id": field_id},
+            "result": {"success": success},
+        })
+        if success:
+            self.human_supplied_fields.add(self.pii_key(decision))
+            self.emit(callback, {
+                "type": "action", "text": "Requested information was entered directly.",
+            })
+        else:
+            self.emit(callback, {
+                "type": "action_result", "success": False,
+                "text": "The sensitive field could not be filled. Proxy will inspect the page again.",
+            })
+        return success
+
     def scan_page_for_injection(self):
         html = self.perception.browser.page.content()
         suspicious, reason = heuristic_scan(html)
@@ -189,35 +215,7 @@ class Agent:
                 if value is None:
                     return False
 
-                result = self.executor.execute(
-                    {
-                        "action": "fill",
-                        "element_id": decision["field_id"],
-                        "value": value
-                    }
-                )
-
-                self.human_supplied_fields.add(self.pii_key(decision))
-
-                self.action_history.append(
-                    {
-                        "action": {
-                            "action": "fill",
-                            "element_id": decision["field_id"]
-                        },
-                        "result": {
-                            "success": result.get("success")
-                        }
-                    }
-                )
-
-                self.emit(
-                    callback,
-                    {
-                        "type": "action",
-                        "text": "Requested information was entered directly."
-                    }
-                )
+                self._fill_human_pii(decision, value, callback)
 
                 continue
 
@@ -241,16 +239,7 @@ class Agent:
                 value = self.wait_for_pii()
                 if value is None:
                     return False
-                result = self.executor.execute({
-                    "action": "fill",
-                    "element_id": pii_field,
-                    "value": value,
-                })
-                self.human_supplied_fields.add(self.pii_key(pii_dec))
-                self.action_history.append({
-                    "action": {"action": "fill", "element_id": pii_field},
-                    "result": {"success": result.get("success")},
-                })
+                self._fill_human_pii(pii_dec, value, callback)
                 continue
 
             if not gate_result.allowed:
@@ -456,40 +445,10 @@ class Agent:
                 if value is None:
                     return False
 
-                result = self.executor.execute(
-                    {
-                        "action": "fill",
-                        "element_id": decision["field_id"],
-                        "value": value
-                    }
-                )
-
-                if self.submission_completed():
+                success = self._fill_human_pii(decision, value, callback)
+                if success and self.submission_completed():
                     self.emit(callback, {"type": "done", "text": "Application submitted successfully."})
                     return True
-
-                self.human_supplied_fields.add(self.pii_key(decision))
-
-                self.action_history.append(
-                    {
-                        "action": {
-                            "action": "fill",
-                            "element_id": decision["field_id"]
-                        },
-                        "result": {
-                            "success": result.get("success")
-                        }
-                    }
-                )
-
-                self.emit(
-                    callback,
-                    {
-                        "type": "action",
-                        "text": "Requested information was entered directly."
-                    }
-                )
-
                 page_state = self.perception.perceive()
 
                 continue
@@ -514,16 +473,8 @@ class Agent:
                 value = self.wait_for_pii()
                 if value is None:
                     return False
-                result = self.executor.execute({
-                    "action": "fill",
-                    "element_id": pii_field,
-                    "value": value,
-                })
-                self.human_supplied_fields.add(self.pii_key(pii_dec))
-                self.action_history.append({
-                    "action": {"action": "fill", "element_id": pii_field},
-                    "result": {"success": result.get("success")},
-                })
+                self._fill_human_pii(pii_dec, value, callback)
+                page_state = self.perception.perceive()
                 continue
 
             if not gate_result.allowed:
